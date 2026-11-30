@@ -1,0 +1,1229 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import (
+    QItemSelectionModel,
+    QPoint,
+    QSize,
+    Qt,
+    QStandardPaths,
+    QThreadPool,
+    QTimer,
+)
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPolygon
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QStackedWidget,
+    QTabBar,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+    QInputDialog,
+)
+
+from financial_report.core.excel_exporter import export_tables_to_excel
+from financial_report.models import Document, Project
+from financial_report.project_repository import ProjectRepository
+from financial_report.workers import PdfExtractionWorker
+
+
+STYLE = """
+QWidget { background: #f4f7fb; color: #243247; font-family: "Segoe UI", "Microsoft YaHei UI"; font-size: 13px; }
+QMainWindow { background: #f4f7fb; }
+QLabel { background: transparent; }
+QFrame#surface, QWidget#surface { background: #ffffff; border: 1px solid #e0e7ef; border-radius: 12px; }
+QFrame#projectCard { background: #ffffff; border: 1px solid #e0e7ef; border-radius: 10px; }
+QLabel#projectName { color: #172334; font-size: 16px; font-weight: 650; }
+QLabel#eyebrow { color: #718198; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+QLabel#title { color: #172334; font-size: 25px; font-weight: 700; }
+QLabel#subtitle { color: #718198; font-size: 13px; }
+QLabel#metric { color: #172334; font-size: 22px; font-weight: 700; }
+QLabel#muted { color: #718198; }
+QPushButton { background: #ffffff; color: #30435a; border: 1px solid #d6e0ea; border-radius: 8px; padding: 9px 14px; font-weight: 600; }
+QPushButton:hover { background: #f0f5fa; border-color: #b8c9da; }
+QPushButton:pressed { background: #e8eff6; }
+QPushButton:disabled { background: #f1f4f7; color: #9aa8b7; border-color: #e2e8ef; }
+QPushButton#primary { background: #2878d0; color: #ffffff; border: 1px solid #2878d0; }
+QPushButton#primary:hover { background: #1f6cbe; border-color: #1f6cbe; }
+QPushButton#quiet { background: transparent; border-color: transparent; color: #64768c; }
+QPushButton#quiet:hover { background: #eaf0f6; color: #243247; }
+QPushButton#danger { background: #ffffff; color: #b54747; border-color: #eed0d0; }
+QPushButton#danger:hover { background: #fff3f2; border-color: #dfaaaa; }
+QPushButton#viewResults { background: transparent; color: #2878d0; border-color: transparent; padding: 6px 8px; }
+QPushButton#viewResults:hover { background: #eaf3fd; }
+QLineEdit { background: #ffffff; border: 1px solid #d6e0ea; border-radius: 7px; padding: 8px; color: #243247; }
+QComboBox {
+    background: #ffffff;
+    border: 1px solid #d6e0ea;
+    border-radius: 8px;
+    padding: 8px 36px 8px 11px;
+    min-height: 20px;
+    color: #243247;
+    selection-background-color: #e4f0fc;
+}
+QComboBox:hover { border-color: #afc4d9; background: #fbfdff; }
+QComboBox:focus { border: 1px solid #4d97df; }
+QComboBox:disabled { background: #f1f4f7; color: #9aa8b7; border-color: #e2e8ef; }
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 30px;
+    border-left: 1px solid #e7edf3;
+    border-top-right-radius: 7px;
+    border-bottom-right-radius: 7px;
+    background: #f8fafc;
+}
+QComboBox::drop-down:hover { background: #edf4fb; }
+QComboBox::down-arrow {
+    image: none;
+    width: 0;
+    height: 0;
+}
+QComboBox QAbstractItemView {
+    background: #ffffff;
+    color: #243247;
+    border: 1px solid #d6e0ea;
+    border-radius: 8px;
+    padding: 5px;
+    outline: 0;
+    selection-background-color: #eaf3fd;
+    selection-color: #172334;
+}
+QComboBox QAbstractItemView::item { min-height: 30px; padding: 7px 10px; margin: 2px; border-radius: 5px; }
+QComboBox QAbstractItemView::item:hover { background: #f2f7fc; color: #172334; }
+QComboBox QAbstractItemView::item:selected { background: #e7f1fc; color: #1d5f9f; }
+QComboBox QAbstractItemView QScrollBar:vertical { background: #ffffff; width: 8px; }
+QComboBox QAbstractItemView QScrollBar::handle:vertical { background: #c7d2de; border-radius: 4px; min-height: 24px; }
+QTabWidget::pane { border: 1px solid #e0e7ef; border-radius: 0 10px 10px 10px; background: #ffffff; top: -1px; }
+QTabBar::tab {
+    background: #f7f9fc;
+    color: #43536a;
+    border: 1px solid #e0e7ef;
+    border-bottom-color: #e0e7ef;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    padding: 9px 16px;
+    margin-right: 3px;
+}
+QTabBar::tab:hover:!selected { background: #eef3f8; }
+QTabBar::tab:selected {
+    background: #ffffff;
+    color: #2878d0;
+    border-bottom-color: #ffffff;
+}
+QTabBar#sheetBar { background: #ffffff; border-bottom: 1px solid #e0e7ef; }
+QTabBar#sheetBar::tab {
+    background: #f7f9fc;
+    color: #43536a;
+    border: 1px solid #e0e7ef;
+    border-bottom-color: #e0e7ef;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    border-bottom-left-radius: 7px;
+    border-bottom-right-radius: 7px;
+    padding: 7px 14px;
+    margin-right: 3px;
+}
+QTabBar#sheetBar::tab:selected {
+    background: #ffffff;
+    color: #2878d0;
+    border-top-color: #ffffff;
+}
+QTabBar#sheetBar::tab:hover:!selected { background: #eef3f8; }
+QTableWidget { background: #ffffff; alternate-background-color: #f7f9fc; border: 1px solid #e0e7ef; border-radius: 9px; gridline-color: #e8edf3; selection-background-color: #e1effd; selection-color: #172334; }
+QHeaderView::section { background: #f0f4f8; color: #61738a; border: 1px solid #dfe6ee; padding: 10px 8px; font-weight: 600; }
+QProgressBar { background: #e8eef5; border: 0; border-radius: 5px; height: 9px; text-align: center; }
+QProgressBar::chunk { background: #3488df; border-radius: 5px; }
+QListWidget { background: transparent; border: none; outline: none; }
+QListWidget::item { background: transparent; border: none; margin: 0; padding: 0; }
+QListWidget::item:hover, QListWidget::item:selected { background: transparent; border: none; }
+QScrollBar:vertical { background: #f0f4f8; width: 10px; }
+QScrollBar::handle:vertical { background: #c7d2de; border-radius: 5px; min-height: 28px; }
+QScrollBar::handle:vertical:hover { background: #aebdcb; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: transparent; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+QScrollBar:horizontal { background: #f0f4f8; height: 10px; border-radius: 5px; }
+QScrollBar::handle:horizontal { background: #c7d2de; border-radius: 5px; min-width: 28px; }
+QScrollBar::handle:horizontal:hover { background: #aebdcb; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; background: transparent; }
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
+QToolTip { background: #ffffff; color: #243247; border: 1px solid #d6e0ea; padding: 5px; }
+QMenu { background: #ffffff; color: #243247; border: 1px solid #d6e0ea; padding: 4px; }
+QMenu::item { padding: 7px 22px; border-radius: 4px; }
+QMenu::item:selected { background: #eaf3fd; color: #1d5f9f; }
+"""
+
+
+def show_message(parent: QWidget, icon: QMessageBox.Icon, title: str, text: str) -> None:
+    box = QMessageBox(icon, title, text, QMessageBox.StandardButton.NoButton, parent)
+    box.addButton("确定", QMessageBox.ButtonRole.AcceptRole)
+    box.exec()
+
+
+def confirm_action(
+    parent: QWidget,
+    title: str,
+    text: str,
+    confirm_text: str = "移除",
+) -> bool:
+    box = QMessageBox(
+        QMessageBox.Icon.Question,
+        title,
+        text,
+        QMessageBox.StandardButton.NoButton,
+        parent,
+    )
+    confirm = box.addButton(confirm_text, QMessageBox.ButtonRole.DestructiveRole)
+    cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cancel)
+    box.exec()
+    return box.clickedButton() == confirm
+
+
+class ArrowComboBox(QComboBox):
+    """A light-themed combo box with an explicit, consistently visible arrow."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setMaxVisibleItems(8)
+        self.view().setMouseTracking(True)
+        self.view().setUniformItemSizes(True)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor("#75869a" if self.isEnabled() else "#aab5c0")
+        center_x = self.width() - 15
+        center_y = self.height() // 2
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawPolygon(
+            QPolygon(
+                [
+                    QPoint(center_x - 4, center_y - 2),
+                    QPoint(center_x + 4, center_y - 2),
+                    QPoint(center_x, center_y + 3),
+                ]
+            )
+        )
+
+
+class CopyableTableWidget(QTableWidget):
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self.show_copy_menu)
+
+    def keyPressEvent(self, event) -> None:
+        if event.matches(QKeySequence.StandardKey.Copy):
+            self.copy_selection()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def show_copy_menu(self, position) -> None:
+        index = self.indexAt(position)
+        if index.isValid() and not self.selectionModel().isSelected(index):
+            self.setCurrentCell(
+                index.row(),
+                index.column(),
+                QItemSelectionModel.SelectionFlag.ClearAndSelect,
+            )
+        if not self.selectedIndexes():
+            return
+        menu = QMenu(self)
+        menu.addAction("复制", self.copy_selection)
+        menu.exec(self.viewport().mapToGlobal(position))
+
+    def copy_selection(self) -> None:
+        indexes = self.selectedIndexes()
+        if not indexes:
+            return
+        selected = {(index.row(), index.column()) for index in indexes}
+        rows = range(min(row for row, _ in selected), max(row for row, _ in selected) + 1)
+        columns = range(
+            min(column for _, column in selected),
+            max(column for _, column in selected) + 1,
+        )
+        copied_rows = []
+        for row in rows:
+            values = []
+            for column in columns:
+                item = self.item(row, column)
+                value = item.text() if item is not None else ""
+                values.append(value.replace("\r\n", " ").replace("\n", " "))
+            copied_rows.append("\t".join(values))
+        QApplication.clipboard().setText("\n".join(copied_rows))
+
+
+class ProjectCard(QFrame):
+    def __init__(self, project: Project, document_count: int, open_project, remove_project):
+        super().__init__()
+        self.setObjectName("projectCard")
+        self.setMinimumHeight(76)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 10, 12, 10)
+        layout.setSpacing(12)
+
+        labels = QVBoxLayout()
+        labels.setSpacing(4)
+        name = QLabel(project.name)
+        name.setObjectName("projectName")
+        details = QLabel(f"{document_count} 个 PDF  ·  创建于 {project.created_at[:10]}")
+        details.setObjectName("muted")
+        labels.addWidget(name)
+        labels.addWidget(details)
+        layout.addLayout(labels, 1)
+
+        open_button = QPushButton("打开")
+        open_button.clicked.connect(lambda: open_project(project))
+        layout.addWidget(open_button)
+        remove_button = QPushButton("移除")
+        remove_button.setObjectName("danger")
+        remove_button.clicked.connect(lambda: remove_project(project))
+        layout.addWidget(remove_button)
+
+
+class TrashDialog(QDialog):
+    def __init__(self, repository: ProjectRepository, on_changed, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.repository = repository
+        self.on_changed = on_changed
+        self.setWindowTitle("回收站")
+        self.resize(620, 420)
+
+        layout = QVBoxLayout(self)
+        self.items = QTableWidget(0, 2)
+        self.items.setHorizontalHeaderLabels(["项目", "创建时间"])
+        self.items.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.items.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.items.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.items.verticalHeader().setVisible(False)
+        self.items.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
+        )
+        self.items.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.items.itemSelectionChanged.connect(self.update_buttons)
+        layout.addWidget(self.items, 1)
+
+        buttons = QHBoxLayout()
+        self.restore_button = QPushButton("还原")
+        self.restore_button.clicked.connect(self.restore_selected)
+        buttons.addWidget(self.restore_button)
+        self.delete_button = QPushButton("永久删除")
+        self.delete_button.setObjectName("danger")
+        self.delete_button.clicked.connect(self.delete_selected)
+        buttons.addWidget(self.delete_button)
+        buttons.addStretch()
+        self.empty_button = QPushButton("清空回收站")
+        self.empty_button.setObjectName("danger")
+        self.empty_button.clicked.connect(self.empty_trash)
+        buttons.addWidget(self.empty_button)
+        close_button = QPushButton("关闭")
+        close_button.clicked.connect(self.accept)
+        buttons.addWidget(close_button)
+        layout.addLayout(buttons)
+        self.refresh()
+
+    def refresh(self) -> None:
+        projects = self.repository.list_trash()
+        self.items.setRowCount(max(len(projects), 1))
+        if not projects:
+            empty_item = QTableWidgetItem("回收站为空")
+            empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.items.setItem(0, 0, empty_item)
+            self.items.setItem(0, 1, QTableWidgetItem(""))
+        for row, project in enumerate(projects):
+            name_item = QTableWidgetItem(project.name)
+            name_item.setData(Qt.ItemDataRole.UserRole, project.id)
+            self.items.setItem(row, 0, name_item)
+            self.items.setItem(row, 1, QTableWidgetItem(project.created_at[:10]))
+        self.update_buttons()
+
+    def selected_project(self) -> Project | None:
+        rows = self.items.selectionModel().selectedRows()
+        if not rows:
+            return None
+        project_id = self.items.item(rows[0].row(), 0).data(Qt.ItemDataRole.UserRole)
+        return next(
+            (project for project in self.repository.list_trash() if project.id == project_id),
+            None,
+        )
+
+    def update_buttons(self) -> None:
+        has_selection = self.selected_project() is not None
+        self.restore_button.setEnabled(has_selection)
+        self.delete_button.setEnabled(has_selection)
+        self.empty_button.setEnabled(bool(self.repository.list_trash()))
+
+    def restore_selected(self) -> None:
+        project = self.selected_project()
+        if project is None:
+            return
+        try:
+            self.repository.restore_from_trash(project)
+            self.refresh()
+            self.on_changed()
+        except (OSError, ValueError) as error:
+            show_message(self, QMessageBox.Icon.Critical, "还原失败", str(error))
+
+    def delete_selected(self) -> None:
+        project = self.selected_project()
+        if project is None:
+            return
+        confirmed = confirm_action(
+            self,
+            "永久删除",
+            f"确实删除“{project.name}”吗？此操作无法撤销。",
+            confirm_text="确实删除",
+        )
+        if not confirmed:
+            return
+        try:
+            self.repository.permanently_delete(project)
+            self.refresh()
+            self.on_changed()
+        except (OSError, ValueError) as error:
+            show_message(self, QMessageBox.Icon.Critical, "删除失败", str(error))
+
+    def empty_trash(self) -> None:
+        if not self.repository.list_trash():
+            return
+        confirmed = confirm_action(
+            self,
+            "清空回收站",
+            "确实清空回收站吗？其中的项目将被永久删除，无法还原。",
+            confirm_text="确实清空",
+        )
+        if not confirmed:
+            return
+        try:
+            self.repository.empty_trash()
+            self.refresh()
+            self.on_changed()
+        except OSError as error:
+            show_message(self, QMessageBox.Icon.Critical, "清空失败", str(error))
+
+
+class SettingsPage(QWidget):
+    def __init__(self, repository: ProjectRepository, back):
+        super().__init__()
+        self.repository = repository
+        self.back = back
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(40, 28, 40, 28)
+        root.setSpacing(18)
+        header = QHBoxLayout()
+        back_button = QPushButton("‹  返回项目")
+        back_button.setObjectName("quiet")
+        back_button.clicked.connect(self.back)
+        header.addWidget(back_button)
+        title = QLabel("设置")
+        title.setObjectName("title")
+        header.addWidget(title)
+        header.addStretch()
+        root.addLayout(header)
+
+        self.rows_layout = QVBoxLayout()
+        self.rows_layout.setSpacing(10)
+        root.addLayout(self.rows_layout)
+        root.addStretch(1)
+        self.refresh()
+
+    def refresh(self) -> None:
+        while self.rows_layout.count():
+            item = self.rows_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+
+        cache_path = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.CacheLocation
+        )
+        project_pattern = self.repository.root / "<项目目录>"
+        values = [
+            ("SQLite 数据库", str(self.repository.database_path)),
+            ("PDF 文件", str(project_pattern / "pdfs")),
+            ("提取结果", f"{self.repository.database_path} · extracted_tables"),
+            ("Excel 导出", str(project_pattern / "exports")),
+            ("回收站", str(self.repository.trash_root)),
+            ("缓存目录", cache_path or "未设置"),
+        ]
+        for title, value in values:
+            card = QFrame()
+            card.setObjectName("surface")
+            row = QHBoxLayout(card)
+            row.setContentsMargins(16, 12, 16, 12)
+            label = QLabel(title)
+            label.setMinimumWidth(110)
+            label.setObjectName("muted")
+            value_label = QLabel(value)
+            value_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            value_label.setWordWrap(True)
+            value_label.setMinimumWidth(0)
+            value_label.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+            row.addWidget(label)
+            row.addWidget(value_label, 1)
+            self.rows_layout.addWidget(card)
+
+
+class ProjectHub(QWidget):
+    def __init__(self, repository: ProjectRepository, open_project, open_settings):
+        super().__init__()
+        self.repository = repository
+        self.open_project = open_project
+        self.open_settings = open_settings
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(48, 34, 48, 34)
+        layout.setSpacing(18)
+
+        top = QHBoxLayout()
+        top.addWidget(self._label("项目", "title"), alignment=Qt.AlignmentFlag.AlignBottom)
+        top.addStretch()
+        settings_button = QPushButton("设置")
+        settings_button.clicked.connect(self.open_settings)
+        top.addWidget(settings_button, alignment=Qt.AlignmentFlag.AlignBottom)
+        self.trash_button = QPushButton("回收站")
+        self.trash_button.clicked.connect(self.open_trash)
+        top.addWidget(self.trash_button, alignment=Qt.AlignmentFlag.AlignBottom)
+        create = QPushButton("＋  新建项目")
+        create.setObjectName("primary")
+        create.setMinimumHeight(42)
+        create.clicked.connect(self.create_project)
+        top.addWidget(create, alignment=Qt.AlignmentFlag.AlignBottom)
+        layout.addLayout(top)
+
+        self.projects = QListWidget()
+        self.projects.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        layout.addWidget(self.projects, 1)
+        self.refresh()
+
+    @staticmethod
+    def _label(text: str, object_name: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName(object_name)
+        return label
+
+    def refresh(self) -> None:
+        projects = self.repository.list_projects()
+        self.projects.clear()
+        self.trash_button.setText(f"回收站 ({len(self.repository.list_trash())})")
+        if not projects:
+            item = QListWidgetItem("暂无项目")
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.projects.addItem(item)
+            return
+        for project in projects:
+            documents = self.repository.list_documents(project)
+            item = QListWidgetItem()
+            item.setSizeHint(QSize(0, 84))
+            self.projects.addItem(item)
+            self.projects.setItemWidget(
+                item,
+                ProjectCard(
+                    project,
+                    len(documents),
+                    self.open_project,
+                    self.remove_project,
+                ),
+            )
+        self._sync_project_card_widths()
+
+    def _sync_project_card_widths(self) -> None:
+        if not self.projects.isVisible():
+            return
+        width = self.projects.viewport().width()
+        if width <= 0:
+            return
+        for row in range(self.projects.count()):
+            item = self.projects.item(row)
+            item.setSizeHint(QSize(width, 84))
+            card = self.projects.itemWidget(item)
+            if card is not None:
+                card.setFixedWidth(width)
+        self.projects.doItemsLayout()
+        if self.projects.viewport().width() != width:
+            QTimer.singleShot(0, self._sync_project_card_widths)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._sync_project_card_widths)
+
+    def remove_project(self, project: Project) -> None:
+        confirmed = confirm_action(
+            self,
+            "移至回收站",
+            f"确定移除“{project.name}”吗？项目将移至回收站，可还原。",
+            confirm_text="移除",
+        )
+        if not confirmed:
+            return
+        try:
+            self.repository.move_to_trash(project)
+            self.refresh()
+        except (OSError, ValueError) as error:
+            show_message(self, QMessageBox.Icon.Critical, "移除失败", str(error))
+
+    def open_trash(self) -> None:
+        dialog = TrashDialog(self.repository, self.refresh, self)
+        dialog.exec()
+        self.refresh()
+
+    def create_project(self) -> None:
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle("新建项目")
+        dialog.setLabelText("项目名称")
+        dialog.setInputMode(QInputDialog.InputMode.TextInput)
+        dialog.setOkButtonText("创建")
+        dialog.setCancelButtonText("取消")
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        name = dialog.textValue()
+        try:
+            project = self.repository.create_project(name)
+            self.refresh()
+            self.open_project(project)
+        except (OSError, ValueError) as error:
+            show_message(self, QMessageBox.Icon.Warning, "无法创建项目", str(error))
+
+class Workspace(QWidget):
+    def __init__(self, repository: ProjectRepository, project: Project, back, open_settings):
+        super().__init__()
+        self.repository = repository
+        self.project = project
+        self.back = back
+        self.open_settings = open_settings
+        self._workers: dict[str, PdfExtractionWorker] = {}
+        self._queued = 0
+        self._completed = 0
+        self._run_failed = 0
+        self._is_extracting = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 18, 24, 18)
+        root.setSpacing(14)
+
+        header = QHBoxLayout()
+        self.back_button = QPushButton("‹  所有项目")
+        self.back_button.setObjectName("quiet")
+        self.back_button.clicked.connect(self.back)
+        header.addWidget(self.back_button)
+        divider = QLabel("/")
+        divider.setObjectName("muted")
+        header.addWidget(divider)
+        project_block = QVBoxLayout()
+        project_block.setSpacing(2)
+        project_block.addWidget(self._label(project.name, "title"))
+        header.addLayout(project_block)
+        header.addStretch()
+        self.add_button = QPushButton("＋  添加 PDF")
+        self.add_button.clicked.connect(self.add_pdfs)
+        header.addWidget(self.add_button)
+        self.extract_button = QPushButton("开始提取")
+        self.extract_button.setObjectName("primary")
+        self.extract_button.clicked.connect(self.extract_pdfs)
+        header.addWidget(self.extract_button)
+        self.export_button = QPushButton("导出 Excel")
+        self.export_button.clicked.connect(self.export_excel)
+        header.addWidget(self.export_button)
+        settings_button = QPushButton("设置")
+        settings_button.clicked.connect(self.open_settings)
+        header.addWidget(settings_button)
+        root.addLayout(header)
+
+        engine_settings = QHBoxLayout()
+        self.engine_label = QLabel("提取引擎")
+        self.engine_label.setObjectName("muted")
+        engine_settings.addWidget(self.engine_label)
+        self.engine_combo = ArrowComboBox()
+        self.engine_combo.addItem("pdfplumber", "pdfplumber")
+        self.engine_combo.addItem("Camelot", "camelot")
+        self.engine_combo.setCurrentIndex(1)
+        engine_settings.addWidget(self.engine_combo)
+        self.strategy_label = QLabel("表格类型")
+        self.strategy_label.setObjectName("muted")
+        engine_settings.addWidget(self.strategy_label)
+        self.strategy_value = QLabel("有边框")
+        self.strategy_value.setObjectName("muted")
+        engine_settings.addWidget(self.strategy_value)
+        engine_settings.addStretch()
+        root.addLayout(engine_settings)
+
+        self.stats_row = QHBoxLayout()
+        self.stats_labels: dict[str, QLabel] = {}
+        for key, title in (
+            ("documents", "PDF 文件"),
+            ("tables", "已识别表格"),
+            ("errors", "需要检查"),
+        ):
+            card = QFrame()
+            card.setObjectName("surface")
+            card_layout = QHBoxLayout(card)
+            card_layout.setContentsMargins(14, 10, 14, 10)
+            val = QLabel("0")
+            val.setObjectName("metric")
+            self.stats_labels[key] = val
+            text_layout = QVBoxLayout()
+            text_layout.addWidget(QLabel(title))
+            text_layout.addWidget(val)
+            card_layout.addLayout(text_layout)
+            self.stats_row.addWidget(card)
+        root.addLayout(self.stats_row)
+
+        self.tabs = QTabWidget()
+        files_page = QWidget()
+        files_layout = QVBoxLayout(files_page)
+        files_layout.setContentsMargins(14, 12, 14, 12)
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(self._label("PDF 文件", "title"))
+        toolbar.addStretch()
+        self.remove_button = QPushButton("移除所选")
+        self.remove_button.clicked.connect(self.remove_selected)
+        toolbar.addWidget(self.remove_button)
+        files_layout.addLayout(toolbar)
+        self.file_table = QTableWidget(0, 7)
+        self.file_table.setHorizontalHeaderLabels(
+            ["文件名", "页数", "表格数", "状态", "引擎", "错误信息", "操作"]
+        )
+        self.file_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.file_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.file_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.file_table.setAlternatingRowColors(True)
+        self.file_table.verticalHeader().setVisible(False)
+        file_header = self.file_table.horizontalHeader()
+        file_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        file_header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        file_header.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
+        file_header.setMinimumSectionSize(56)
+        file_header.setStretchLastSection(False)
+        for column, width in enumerate((260, 68, 76, 88, 100, 220, 108)):
+            self.file_table.setColumnWidth(column, width)
+        self.file_table.itemSelectionChanged.connect(self.update_extract_button)
+        files_layout.addWidget(self.file_table, 1)
+        self.tabs.addTab(files_page, "PDF 文件")
+
+        self.preview_page = QWidget()
+        preview_layout = QVBoxLayout(self.preview_page)
+        preview_layout.setContentsMargins(14, 12, 14, 12)
+        preview_bar = QHBoxLayout()
+        preview_bar.addWidget(self._label("提取预览", "title"))
+        preview_bar.addStretch()
+        self.preview_document = ArrowComboBox()
+        self.preview_document.setMaximumWidth(280)
+        self.preview_document.currentIndexChanged.connect(self.refresh_preview_tables)
+        preview_bar.addWidget(self.preview_document)
+        self.preview_table = ArrowComboBox()
+        self.preview_table.setMaximumWidth(220)
+        self.preview_table.currentIndexChanged.connect(self.show_preview)
+        preview_bar.addWidget(self.preview_table)
+        preview_layout.addLayout(preview_bar)
+        self.preview_hint = self._label("暂无数据", "muted")
+        preview_layout.addWidget(self.preview_hint)
+        self.preview_grid = CopyableTableWidget()
+        self.preview_grid.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.preview_grid.setAlternatingRowColors(True)
+        self.preview_grid.setWordWrap(True)
+        self.preview_grid.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.preview_grid.verticalHeader().setVisible(True)
+        preview_header = self.preview_grid.horizontalHeader()
+        preview_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        preview_header.setMinimumSectionSize(56)
+        preview_header.setDefaultSectionSize(150)
+        preview_header.setStretchLastSection(True)
+        preview_layout.addWidget(self.preview_grid, 1)
+        self.sheet_bar = QTabBar()
+        self.sheet_bar.setObjectName("sheetBar")
+        self.sheet_bar.setShape(QTabBar.Shape.RoundedSouth)
+        self.sheet_bar.setExpanding(False)
+        self.sheet_bar.setFixedHeight(32)
+        self.sheet_bar.currentChanged.connect(self.show_preview)
+        self.sheet_bar.setVisible(False)
+        preview_layout.addWidget(self.sheet_bar)
+        self._preview_tables = []
+        self.tabs.addTab(self.preview_page, "表格预览")
+        root.addWidget(self.tabs, 1)
+
+        footer = QHBoxLayout()
+        self.progress_label = self._label("就绪", "muted")
+        footer.addWidget(self.progress_label)
+        footer.addStretch()
+        self.progress = QProgressBar()
+        self.progress.setMinimumWidth(100)
+        self.progress.setMaximumWidth(210)
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        footer.addWidget(self.progress)
+        root.addLayout(footer)
+        self.refresh()
+
+    @staticmethod
+    def _label(text: str, object_name: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName(object_name)
+        return label
+
+    def update_extract_button(self) -> None:
+        selected_rows = self.file_table.selectionModel().selectedRows()
+        if not selected_rows:
+            self.extract_button.setText("开始提取")
+        documents = self.repository.list_documents(self.project)
+        if selected_rows:
+            selected_ids = {
+                self.file_table.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
+                for index in selected_rows
+                if self.file_table.item(index.row(), 0)
+            }
+            selected = [
+                document for document in documents if document.id in selected_ids
+            ]
+            self.extract_button.setText(
+                "重新提取所选"
+                if any(document.status == "已完成" for document in selected)
+                else "提取所选"
+            )
+            can_extract = bool(selected)
+        else:
+            can_extract = any(document.status != "已完成" for document in documents)
+        self.extract_button.setEnabled(can_extract and not self._is_extracting)
+
+    def refresh(self) -> None:
+        documents = self.repository.list_documents(self.project)
+        self.file_table.setRowCount(len(documents))
+        for row, document in enumerate(documents):
+            values = [
+                document.name,
+                str(document.page_count) if document.page_count else "—",
+                str(document.table_count) if document.status == "已完成" else "—",
+                document.status,
+                document.engine if document.status == "已完成" else "—",
+                document.error,
+            ]
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setData(Qt.ItemDataRole.UserRole, document.id)
+                if column in (1, 2, 3):
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.file_table.setItem(row, column, item)
+            if document.status == "已完成" and document.table_count:
+                view_button = QPushButton("查看结果")
+                view_button.setObjectName("viewResults")
+                view_button.clicked.connect(
+                    lambda _checked=False, document_id=document.id: self.view_results(
+                        document_id
+                    )
+                )
+                self.file_table.setCellWidget(row, 6, view_button)
+        self.stats_labels["documents"].setText(str(len(documents)))
+        self.stats_labels["tables"].setText(
+            str(sum(document.table_count for document in documents))
+        )
+        self.stats_labels["errors"].setText(
+            str(sum(document.status == "失败" for document in documents))
+        )
+        self.update_extract_button()
+        self.export_button.setEnabled(any(document.status == "已完成" for document in documents))
+        self.refresh_preview_documents(documents)
+
+    def view_results(self, document_id: str) -> None:
+        index = self.preview_document.findData(document_id)
+        if index < 0:
+            return
+        self.tabs.setCurrentWidget(self.preview_page)
+        self.preview_document.blockSignals(True)
+        self.preview_document.setCurrentIndex(index)
+        self.preview_document.blockSignals(False)
+        self.refresh_preview_tables()
+
+    def refresh_preview_documents(self, documents: list[Document] | None = None) -> None:
+        if documents is None:
+            documents = self.repository.list_documents(self.project)
+        available = [item for item in documents if item.status == "已完成" and item.table_count]
+        selected_id = self.preview_document.currentData()
+        self.preview_document.blockSignals(True)
+        self.preview_document.clear()
+        for document in available:
+            self.preview_document.addItem(document.name, document.id)
+        if selected_id:
+            index = self.preview_document.findData(selected_id)
+            if index >= 0:
+                self.preview_document.setCurrentIndex(index)
+        self.preview_document.blockSignals(False)
+        self.refresh_preview_tables()
+
+    def refresh_preview_tables(self) -> None:
+        document_id = self.preview_document.currentData()
+        self.preview_table.blockSignals(True)
+        self.preview_table.clear()
+        self.sheet_bar.blockSignals(True)
+        while self.sheet_bar.count():
+            self.sheet_bar.removeTab(0)
+        self._preview_tables = []
+        if document_id:
+            _, self._preview_tables = self.repository.load_extraction(
+                self.project, document_id
+            )
+            for table in self._preview_tables:
+                self.preview_table.addItem(
+                    f"第 {table.page} 页 · 表格 {table.index}"
+                )
+                self.sheet_bar.addTab(f"P{table.page}-T{table.index}")
+        self.sheet_bar.setVisible(bool(self._preview_tables))
+        if self._preview_tables:
+            self.preview_table.setCurrentIndex(0)
+            self.sheet_bar.setCurrentIndex(0)
+        self.preview_table.blockSignals(False)
+        self.sheet_bar.blockSignals(False)
+        if self._preview_tables:
+            self.show_preview(0)
+        else:
+            self.show_preview(-1)
+
+    def show_preview(self, table_index: int) -> None:
+        document_id = self.preview_document.currentData()
+        if (
+            not document_id
+            or table_index < 0
+            or table_index >= len(self._preview_tables)
+        ):
+            self.preview_grid.clear()
+            self.preview_grid.setRowCount(0)
+            self.preview_grid.setColumnCount(0)
+            self.preview_hint.setText("暂无数据")
+            return
+        self.preview_table.blockSignals(True)
+        self.preview_table.setCurrentIndex(table_index)
+        self.preview_table.blockSignals(False)
+        self.sheet_bar.blockSignals(True)
+        self.sheet_bar.setCurrentIndex(table_index)
+        self.sheet_bar.blockSignals(False)
+        table = self._preview_tables[table_index]
+        columns = max((len(row) for row in table.rows), default=0)
+        self.preview_grid.clear()
+        self.preview_grid.setRowCount(len(table.rows))
+        self.preview_grid.setColumnCount(columns)
+        self.preview_grid.setHorizontalHeaderLabels(
+            [f"列 {column + 1}" for column in range(columns)]
+        )
+        for row_index, row in enumerate(table.rows):
+            for column_index, value in enumerate(row):
+                text = value or ""
+                item = QTableWidgetItem(text)
+                if text:
+                    item.setToolTip(text)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.preview_grid.setItem(row_index, column_index, item)
+        metrics = QFontMetrics(self.preview_grid.font())
+        for column in range(columns):
+            content_width = max(
+                (
+                    metrics.horizontalAdvance(line)
+                    for row in range(min(len(table.rows), 100))
+                    if self.preview_grid.item(row, column)
+                    for line in (
+                        self.preview_grid.item(row, column).text().splitlines()
+                        or [""]
+                    )
+                ),
+                default=0,
+            )
+            self.preview_grid.setColumnWidth(
+                column, min(max(content_width + 32, 120), 480)
+            )
+        self.preview_grid.resizeRowsToContents()
+        line_height = metrics.height()
+        default_row_height = self.preview_grid.verticalHeader().defaultSectionSize()
+        for row_index, row in enumerate(table.rows):
+            visible_lines = max(
+                (len((value or "").splitlines()) or 1 for value in row),
+                default=1,
+            )
+            self.preview_grid.setRowHeight(
+                row_index, max(default_row_height, line_height * visible_lines + 12)
+            )
+        document = next(
+            (item for item in self.repository.list_documents(self.project) if item.id == document_id),
+            None,
+        )
+        self.preview_hint.setText(
+            f"{document.name if document else ''}  ·  {table.engine} / {table.strategy}  ·  "
+            f"第 {table.page} 页 / 表格 {table.index}  ·  "
+            f"{len(table.rows)} 行 × {columns} 列"
+        )
+
+    def add_pdfs(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "选择 PDF 文件", "", "PDF 文件 (*.pdf)"
+        )
+        if not paths:
+            return
+        try:
+            added, duplicates = self.repository.add_pdfs(self.project, paths)
+            self.refresh()
+            self.progress_label.setText(f"已添加 {len(added)} 个 PDF 到「{self.project.name}」。")
+            if duplicates:
+                show_message(
+                    self,
+                    QMessageBox.Icon.Information,
+                    "跳过重复文件",
+                    "以下文件与本项目中已有文件内容相同，已跳过：\n"
+                    + "\n".join(duplicates[:12]),
+                )
+        except (OSError, ValueError) as error:
+            show_message(self, QMessageBox.Icon.Critical, "添加失败", str(error))
+
+    def remove_selected(self) -> None:
+        rows = {index.row() for index in self.file_table.selectionModel().selectedRows()}
+        if not rows:
+            return
+        confirmed = confirm_action(
+            self,
+            "移除 PDF",
+            f"将从「{self.project.name}」中移除所选 {len(rows)} 个 PDF 及其提取结果。原始文件不会受影响。",
+        )
+        if not confirmed:
+            return
+        document_ids = {
+            self.file_table.item(row, 0).data(Qt.ItemDataRole.UserRole) for row in rows
+        }
+        try:
+            self.repository.remove_documents(self.project, document_ids)
+            self.refresh()
+        except (OSError, ValueError) as error:
+            show_message(self, QMessageBox.Icon.Critical, "移除失败", str(error))
+
+    def extract_pdfs(self) -> None:
+        all_documents = self.repository.list_documents(self.project)
+        selected_ids = {
+            self.file_table.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
+            for index in self.file_table.selectionModel().selectedRows()
+            if self.file_table.item(index.row(), 0)
+        }
+        if selected_ids:
+            documents = [
+                document for document in all_documents if document.id in selected_ids
+            ]
+        else:
+            documents = [
+                document for document in all_documents if document.status != "已完成"
+            ]
+        if not documents:
+            show_message(
+                self,
+                QMessageBox.Icon.Information,
+                "无需提取",
+                "请先添加 PDF，或所有文件都已完成提取。",
+            )
+            return
+        self._queued = len(documents)
+        self._completed = 0
+        self._run_failed = 0
+        self._is_extracting = True
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.extract_button.setEnabled(False)
+        self.add_button.setEnabled(False)
+        self.back_button.setEnabled(False)
+        self.engine_combo.setEnabled(False)
+        self.file_table.setEnabled(False)
+        self.progress_label.setText(f"正在排队提取 {len(documents)} 个 PDF…")
+        pool = QThreadPool.globalInstance()
+        pool.setMaxThreadCount(min(3, max(1, pool.maxThreadCount())))
+        engine = self.engine_combo.currentData()
+        strategy = "lines" if engine == "pdfplumber" else "lattice"
+        for document in documents:
+            worker = PdfExtractionWorker(
+                document.id,
+                str(self.repository.document_path(self.project, document)),
+                engine=engine,
+                strategy=strategy,
+            )
+            self._workers[document.id] = worker
+            worker.signals.progress.connect(self.update_progress)
+            worker.signals.succeeded.connect(self.extraction_succeeded)
+            worker.signals.failed.connect(self.extraction_failed)
+            pool.start(worker)
+
+    def update_progress(self, document_id: str, current: int, total: int) -> None:
+        document = next(
+            (item for item in self.repository.list_documents(self.project) if item.id == document_id),
+            None,
+        )
+        self.progress_label.setText(
+            f"正在提取 {document.name if document else 'PDF'} · 第 {current}/{total} 页"
+        )
+        self.progress.setRange(0, total)
+        self.progress.setValue(current)
+
+    def extraction_succeeded(
+        self, document_id: str, page_count: int, tables: object, engine: str
+    ) -> None:
+        try:
+            self.repository.save_extraction(
+                self.project, document_id, page_count, tables, engine
+            )
+        except (OSError, ValueError) as error:
+            self.extraction_failed(document_id, f"保存提取结果失败：{error}")
+            return
+        self._finish_one(document_id, None)
+
+    def extraction_failed(self, document_id: str, message: str) -> None:
+        try:
+            self.repository.save_error(self.project, document_id, message)
+        except (OSError, ValueError):
+            pass
+        self._run_failed += 1
+        self._finish_one(document_id, message)
+
+    def _finish_one(self, document_id: str, error: str | None) -> None:
+        self._workers.pop(document_id, None)
+        self._completed += 1
+        is_batch_finished = self._completed >= self._queued
+        if is_batch_finished:
+            self._is_extracting = False
+        self.refresh()
+        if is_batch_finished:
+            self.extract_button.setEnabled(True)
+            self.add_button.setEnabled(True)
+            self.back_button.setEnabled(True)
+            self.engine_combo.setEnabled(True)
+            self.file_table.setEnabled(True)
+            self.progress_label.setText(
+                f"提取完成 · {self._queued - self._run_failed} 个完成"
+                + (f" · {self._run_failed} 个失败，可重试" if self._run_failed else "")
+            )
+            self.progress.setRange(0, 100)
+            self.progress.setValue(100)
+            if error:
+                show_message(
+                    self,
+                    QMessageBox.Icon.Warning,
+                    "部分 PDF 提取失败",
+                    "单个文件失败不会影响其他文件。请查看文件列表中的错误信息。",
+                )
+        else:
+            self.progress_label.setText(f"已处理 {self._completed}/{self._queued} 个文件…")
+
+    def export_excel(self) -> None:
+        documents = [
+            item for item in self.repository.list_documents(self.project) if item.status == "已完成"
+        ]
+        tables_by_document = [
+            (item.name, self.repository.load_extraction(self.project, item.id)[1])
+            for item in documents
+        ]
+        default_path = (
+            Path(self.project.path)
+            / "exports"
+            / f"{self.project.name}_提取结果.xlsx"
+        )
+        destination, _ = QFileDialog.getSaveFileName(
+            self,
+            "导出 Excel",
+            str(default_path),
+            "Excel 工作簿 (*.xlsx)",
+        )
+        if not destination:
+            return
+        if not destination.lower().endswith(".xlsx"):
+            destination += ".xlsx"
+        try:
+            result = export_tables_to_excel(destination, tables_by_document)
+            self.progress_label.setText(f"Excel 已导出：{result}")
+            show_message(
+                self,
+                QMessageBox.Icon.Information,
+                "导出成功",
+                f"已保存至：\n{result}",
+            )
+        except (OSError, ValueError) as error:
+            show_message(self, QMessageBox.Icon.Critical, "导出失败", str(error))
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("PDF 表格提取")
+        self.resize(1240, 800)
+        app_data = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))
+        self.repository = ProjectRepository(app_data / "projects")
+        self.stack = QStackedWidget()
+        self.setCentralWidget(self.stack)
+        self._settings_return_widget: QWidget | None = None
+        self.hub = ProjectHub(self.repository, self.open_project, self.open_settings)
+        self.stack.addWidget(self.hub)
+        self.settings_page = SettingsPage(self.repository, self.return_from_settings)
+        self.stack.addWidget(self.settings_page)
+        self.workspace: Workspace | None = None
+        self.stack.setCurrentWidget(self.hub)
+
+    def open_settings(self) -> None:
+        current = self.stack.currentWidget()
+        if current is not self.settings_page:
+            self._settings_return_widget = current
+        self.settings_page.refresh()
+        self.stack.setCurrentWidget(self.settings_page)
+
+    def return_from_settings(self) -> None:
+        target = self._settings_return_widget
+        if target is not None and self.stack.indexOf(target) >= 0:
+            self.stack.setCurrentWidget(target)
+        else:
+            self.show_hub()
+
+    def open_project(self, project: Project) -> None:
+        if self.workspace:
+            self.stack.removeWidget(self.workspace)
+            self.workspace.deleteLater()
+        self.workspace = Workspace(
+            self.repository, project, self.show_hub, self.open_settings
+        )
+        self.stack.addWidget(self.workspace)
+        self.stack.setCurrentWidget(self.workspace)
+
+    def show_hub(self) -> None:
+        self.hub.refresh()
+        self.stack.setCurrentWidget(self.hub)
+
+
+def run_app() -> int:
+    app = QApplication.instance() or QApplication([])
+    app.setApplicationName("PDFDataStudio")
+    app.setOrganizationName("PDFDataStudio")
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE)
+    font = QFont("Segoe UI", 10)
+    app.setFont(font)
+    window = MainWindow()
+    window.show()
+    return app.exec()

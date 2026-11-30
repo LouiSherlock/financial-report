@@ -1,0 +1,94 @@
+from financial_report.core.pdf_extractor import ExtractedTable
+from financial_report.project_repository import ProjectRepository
+
+
+def test_project_data_is_isolated(tmp_path):
+    source_pdf = tmp_path / "report.pdf"
+    source_pdf.write_bytes(b"%PDF test content")
+    repository = ProjectRepository(tmp_path / "workspace")
+    first = repository.create_project("第一份报表")
+    second = repository.create_project("第二份报表")
+
+    added, duplicates = repository.add_pdfs(first, [source_pdf])
+    assert len(added) == 1
+    assert duplicates == []
+    assert repository.list_documents(second) == []
+    assert repository.document_path(first, added[0]).read_bytes() == b"%PDF test content"
+
+    table = ExtractedTable(page=2, index=1, rows=[["名称", "金额"], ["A", "10"]])
+    repository.save_extraction(first, added[0].id, 3, [table])
+    assert repository.load_extraction(first, added[0].id) == (3, [table])
+    assert repository.list_documents(first)[0].status == "已完成"
+    assert repository.list_documents(second) == []
+
+
+def test_duplicate_pdf_is_skipped_per_project(tmp_path):
+    source = tmp_path / "same.pdf"
+    source.write_bytes(b"same file")
+    repository = ProjectRepository(tmp_path / "workspace")
+    project = repository.create_project("报表")
+
+    added, _ = repository.add_pdfs(project, [source])
+    duplicate_added, duplicates = repository.add_pdfs(project, [source])
+
+    assert len(added) == 1
+    assert duplicate_added == []
+    assert duplicates == ["same.pdf"]
+    assert len(repository.list_documents(project)) == 1
+
+
+def test_trash_restore_and_permanent_delete(tmp_path):
+    repository = ProjectRepository(tmp_path / "workspace")
+    project = repository.create_project("暂存项目")
+
+    repository.move_to_trash(project)
+    assert repository.list_projects() == []
+    trashed = repository.list_trash()
+    assert len(trashed) == 1
+    assert trashed[0].id == project.id
+    assert (tmp_path / "workspace" / ".trash" / project.id).exists()
+
+    restored = repository.restore_from_trash(trashed[0])
+    assert repository.list_projects()[0].id == project.id
+    assert repository.list_trash() == []
+
+    repository.move_to_trash(restored)
+    repository.permanently_delete(repository.list_trash()[0])
+    assert repository.list_trash() == []
+
+
+def test_empty_trash_removes_all_trashed_projects(tmp_path):
+    repository = ProjectRepository(tmp_path / "workspace")
+    first = repository.create_project("项目一")
+    second = repository.create_project("项目二")
+    repository.move_to_trash(first)
+    repository.move_to_trash(second)
+
+    repository.empty_trash()
+
+    assert repository.list_trash() == []
+    assert repository.list_projects() == []
+
+
+def test_sqlite_keeps_projects_and_extractions_after_reopen(tmp_path):
+    source = tmp_path / "persist.pdf"
+    source.write_bytes(b"pdf")
+    root = tmp_path / "workspace"
+    repository = ProjectRepository(root)
+    project = repository.create_project("持久化项目")
+    document = repository.add_pdfs(project, [source])[0][0]
+    table = ExtractedTable(
+        page=1,
+        index=1,
+        rows=[["A"], ["1"]],
+        engine="camelot",
+        strategy="lattice",
+    )
+    repository.save_extraction(project, document.id, 1, [table], engine="camelot")
+
+    reopened_repository = ProjectRepository(root)
+    reopened_project = reopened_repository.list_projects()[0]
+    assert reopened_repository.database_path.is_file()
+    assert reopened_project.id == project.id
+    assert reopened_repository.list_documents(reopened_project)[0].engine == "camelot"
+    assert reopened_repository.load_extraction(reopened_project, document.id) == (1, [table])
