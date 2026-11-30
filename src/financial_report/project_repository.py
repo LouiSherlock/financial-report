@@ -29,6 +29,22 @@ class ProjectRepository:
         self.database_path = self.root.parent / "financial_report.sqlite3"
         self._initialize_database()
 
+    @staticmethod
+    def validate_data_root(path: str | Path) -> Path:
+        root = Path(path).expanduser()
+        if not root.exists() or not root.is_dir():
+            raise ValueError("请选择已存在的文件夹。")
+        root = root.resolve()
+        probe = root / f".pdfdatastudio-write-check-{uuid.uuid4().hex}"
+        try:
+            with probe.open("xb"):
+                pass
+        except OSError as error:
+            raise ValueError(f"无法写入所选文件夹：{error}") from error
+        finally:
+            probe.unlink(missing_ok=True)
+        return root
+
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.database_path, timeout=30)

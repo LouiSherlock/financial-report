@@ -26,6 +26,18 @@ def test_project_data_is_isolated(tmp_path):
     assert repository.list_documents(second) == []
 
 
+def test_data_root_must_be_an_existing_writable_directory(tmp_path):
+    root = tmp_path / "PDFDataStudio"
+    root.mkdir()
+
+    assert ProjectRepository.validate_data_root(root) == root.resolve()
+
+    file_path = tmp_path / "not-a-directory"
+    file_path.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError, match="已存在的文件夹"):
+        ProjectRepository.validate_data_root(file_path)
+
+
 def test_duplicate_pdf_is_skipped_per_project(tmp_path):
     source = tmp_path / "same.pdf"
     source.write_bytes(b"same file")

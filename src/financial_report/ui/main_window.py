@@ -7,6 +7,7 @@ from PySide6.QtCore import (
     QPoint,
     QRegularExpression,
     QSize,
+    QSettings,
     Qt,
     QStandardPaths,
     QThreadPool,
@@ -62,6 +63,8 @@ QMainWindow { background: #f4f7fb; }
 QLabel { background: transparent; }
 QFrame#surface, QWidget#surface { background: #ffffff; border: 1px solid #e0e7ef; border-radius: 12px; }
 QFrame#projectCard { background: #ffffff; border: 1px solid #e0e7ef; border-radius: 10px; }
+QFrame#warningBanner { background: #fff7dc; border: 1px solid #f0d98a; border-radius: 9px; }
+QLabel#warningText { background: transparent; color: #765b12; font-weight: 600; }
 QLabel#projectName { color: #172334; font-size: 16px; font-weight: 650; }
 QLabel#toast { background: #243247; color: #ffffff; border-radius: 8px; padding: 9px 16px; }
 QLabel#eyebrow { color: #718198; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
@@ -80,8 +83,6 @@ QPushButton#quiet { background: transparent; border-color: transparent; color: #
 QPushButton#quiet:hover { background: #eaf0f6; color: #243247; }
 QPushButton#danger { background: #ffffff; color: #b54747; border-color: #eed0d0; }
 QPushButton#danger:hover { background: #fff3f2; border-color: #dfaaaa; }
-QPushButton#viewResults { background: transparent; color: #2878d0; border-color: transparent; padding: 6px 8px; }
-QPushButton#viewResults:hover { background: #eaf3fd; }
 QLineEdit { background: #ffffff; border: 1px solid #d6e0ea; border-radius: 7px; padding: 8px; color: #243247; }
 QComboBox {
     background: #ffffff;
@@ -234,6 +235,12 @@ def show_toast(parent: QWidget, text: str) -> None:
     toast.show()
     toast.raise_()
     QTimer.singleShot(1600, toast.deleteLater)
+
+
+def filesystem_error_text(error: OSError) -> str:
+    if getattr(error, "winerror", None) in {32, 33}:
+        return "文件正被其他程序占用，请关闭相关 PDF 或 Excel 后重试。"
+    return str(error)
 
 
 def confirm_action(
@@ -509,7 +516,15 @@ class TrashDialog(QDialog):
             self.refresh()
             self.on_changed()
         except (OSError, ValueError) as error:
-            show_message(self, QMessageBox.Icon.Critical, "删除失败", str(error))
+            self.refresh()
+            show_message(
+                self,
+                QMessageBox.Icon.Critical,
+                "删除失败",
+                filesystem_error_text(error)
+                if isinstance(error, OSError)
+                else str(error),
+            )
 
     def empty_trash(self) -> None:
         if not self.repository.list_trash():
@@ -527,13 +542,26 @@ class TrashDialog(QDialog):
             self.refresh()
             self.on_changed()
         except OSError as error:
-            show_message(self, QMessageBox.Icon.Critical, "清空失败", str(error))
+            self.refresh()
+            self.on_changed()
+            show_message(
+                self,
+                QMessageBox.Icon.Critical,
+                "清空失败",
+                filesystem_error_text(error),
+            )
 
 
 class SettingsPage(QWidget):
-    def __init__(self, repository: ProjectRepository, back):
+    def __init__(
+        self,
+        data_root: Path | None,
+        choose_root,
+        back,
+    ):
         super().__init__()
-        self.repository = repository
+        self.data_root = data_root
+        self.choose_root = choose_root
         self.back = back
 
         root = QVBoxLayout(self)
@@ -550,13 +578,29 @@ class SettingsPage(QWidget):
         header.addStretch()
         root.addLayout(header)
 
+        self.root_warning = QFrame()
+        self.root_warning.setObjectName("warningBanner")
+        warning_layout = QHBoxLayout(self.root_warning)
+        warning_layout.setContentsMargins(14, 8, 14, 8)
+        warning_text = QLabel(
+            "请先选择软件工作目录，建议选择非 C 盘目录"
+        )
+        warning_text.setObjectName("warningText")
+        warning_layout.addWidget(warning_text)
+        root.addWidget(self.root_warning)
+
         self.rows_layout = QVBoxLayout()
         self.rows_layout.setSpacing(10)
         root.addLayout(self.rows_layout)
         root.addStretch(1)
         self.refresh()
 
+    def set_data_root(self, data_root: Path) -> None:
+        self.data_root = data_root
+        self.refresh()
+
     def refresh(self) -> None:
+        self.root_warning.setVisible(self.data_root is None)
         while self.rows_layout.count():
             item = self.rows_layout.takeAt(0)
             widget = item.widget()
@@ -566,13 +610,44 @@ class SettingsPage(QWidget):
         cache_path = QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.CacheLocation
         )
-        project_pattern = self.repository.root / "<项目目录>"
+        root_path = self.data_root
+        project_pattern = root_path / "projects" / "<项目目录>" if root_path else None
+        database_path = root_path / "financial_report.sqlite3" if root_path else None
+
+        root_card = QFrame()
+        root_card.setObjectName("surface")
+        root_row = QHBoxLayout(root_card)
+        root_row.setContentsMargins(16, 12, 16, 12)
+        root_label = QLabel("PDFDataStudio 根目录")
+        root_label.setMinimumWidth(150)
+        root_label.setObjectName("muted")
+        root_value = QLabel(str(root_path) if root_path else "未设置")
+        root_value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        root_value.setWordWrap(True)
+        root_value.setMinimumWidth(0)
+        root_value.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        select_button = QPushButton("选择目录")
+        select_button.setObjectName("primary")
+        select_button.clicked.connect(self.choose_root)
+        root_row.addWidget(root_label)
+        root_row.addWidget(root_value, 1)
+        root_row.addWidget(select_button)
+        self.rows_layout.addWidget(root_card)
+
         values = [
-            ("SQLite 数据库", str(self.repository.database_path)),
-            ("PDF 文件", str(project_pattern / "pdfs")),
-            ("提取结果", f"{self.repository.database_path} · extracted_tables"),
-            ("Excel 导出", str(project_pattern / "exports")),
-            ("回收站", str(self.repository.trash_root)),
+            ("SQLite 数据库", str(database_path) if database_path else "—"),
+            ("PDF 文件", str(project_pattern / "pdfs") if project_pattern else "—"),
+            (
+                "提取结果",
+                f"{database_path} · extracted_tables" if database_path else "—",
+            ),
+            ("Excel 导出", str(project_pattern / "exports") if project_pattern else "—"),
+            (
+                "回收站",
+                str(project_pattern.parent / ".trash") if project_pattern else "—",
+            ),
             ("缓存目录", cache_path or "未设置"),
         ]
         for title, value in values:
@@ -598,7 +673,12 @@ class SettingsPage(QWidget):
 
 
 class ProjectHub(QWidget):
-    def __init__(self, repository: ProjectRepository, open_project, open_settings):
+    def __init__(
+        self,
+        repository: ProjectRepository | None,
+        open_project,
+        open_settings,
+    ):
         super().__init__()
         self.repository = repository
         self.open_project = open_project
@@ -631,6 +711,10 @@ class ProjectHub(QWidget):
         layout.addWidget(self.projects, 1)
         self.refresh()
 
+    def set_repository(self, repository: ProjectRepository | None) -> None:
+        self.repository = repository
+        self.refresh()
+
     @staticmethod
     def _label(text: str, object_name: str) -> QLabel:
         label = QLabel(text)
@@ -638,9 +722,11 @@ class ProjectHub(QWidget):
         return label
 
     def refresh(self) -> None:
-        projects = self.repository.list_projects()
+        projects = self.repository.list_projects() if self.repository else []
         self.projects.clear()
-        self.trash_button.setText(f"回收站 ({len(self.repository.list_trash())})")
+        trash_count = len(self.repository.list_trash()) if self.repository else 0
+        self.trash_button.setText(f"回收站 ({trash_count})")
+        self.trash_button.setEnabled(self.repository is not None)
         if not projects:
             item = QListWidgetItem("暂无项目")
             item.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -683,6 +769,9 @@ class ProjectHub(QWidget):
         QTimer.singleShot(0, self._sync_project_card_widths)
 
     def remove_project(self, project: Project) -> None:
+        if self.repository is None:
+            self.open_settings()
+            return
         confirmed = confirm_action(
             self,
             "移至回收站",
@@ -700,11 +789,17 @@ class ProjectHub(QWidget):
             show_message(self, QMessageBox.Icon.Critical, "移除失败", str(error))
 
     def open_trash(self) -> None:
+        if self.repository is None:
+            self.open_settings()
+            return
         dialog = TrashDialog(self.repository, self.refresh, self)
         dialog.exec()
         self.refresh()
 
     def create_project(self) -> None:
+        if self.repository is None:
+            self.open_settings()
+            return
         dialog = ProjectNameDialog(self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
@@ -755,7 +850,7 @@ class Workspace(QWidget):
         settings_button = QPushButton("设置")
         settings_button.clicked.connect(self.open_settings)
         header.addWidget(settings_button)
-        self.extract_button = QPushButton("开始提取")
+        self.extract_button = QPushButton("全部提取")
         self.extract_button.setObjectName("primary")
         self.extract_button.clicked.connect(self.extract_pdfs)
         header.addWidget(self.extract_button)
@@ -807,17 +902,13 @@ class Workspace(QWidget):
         toolbar = QHBoxLayout()
         toolbar.addWidget(self._label("PDF 文件", "title"))
         toolbar.addStretch()
-        self.remove_button = QPushButton("移除所选")
-        self.remove_button.clicked.connect(self.remove_selected)
-        toolbar.addWidget(self.remove_button)
         files_layout.addLayout(toolbar)
-        self.file_table = CopyableTableWidget()
+        self.file_table = QTableWidget()
         self.file_table.setColumnCount(7)
         self.file_table.setHorizontalHeaderLabels(
             ["文件名", "页数", "表格数", "状态", "引擎", "错误信息", "操作"]
         )
-        self.file_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
-        self.file_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.file_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.file_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.file_table.setAlternatingRowColors(True)
         self.file_table.verticalHeader().setVisible(False)
@@ -827,9 +918,8 @@ class Workspace(QWidget):
         file_header.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
         file_header.setMinimumSectionSize(56)
         file_header.setStretchLastSection(False)
-        for column, width in enumerate((260, 68, 76, 88, 100, 220, 108)):
+        for column, width in enumerate((260, 68, 76, 88, 100, 220, 220)):
             self.file_table.setColumnWidth(column, width)
-        self.file_table.itemSelectionChanged.connect(self.update_extract_button)
         files_layout.addWidget(self.file_table, 1)
         self.tabs.addTab(files_page, "PDF 文件")
 
@@ -894,29 +984,9 @@ class Workspace(QWidget):
         return label
 
     def update_extract_button(self) -> None:
-        selected_rows = {
-            index.row() for index in self.file_table.selectionModel().selectedIndexes()
-        }
-        if not selected_rows:
-            self.extract_button.setText("开始提取")
         documents = self.repository.list_documents(self.project)
-        if selected_rows:
-            selected_ids = {
-                self.file_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
-                for row in selected_rows
-                if self.file_table.item(row, 0)
-            }
-            selected = [
-                document for document in documents if document.id in selected_ids
-            ]
-            self.extract_button.setText(
-                "重新提取所选"
-                if any(document.status == "已完成" for document in selected)
-                else "提取所选"
-            )
-            can_extract = bool(selected)
-        else:
-            can_extract = any(document.status != "已完成" for document in documents)
+        self.extract_button.setText("全部提取")
+        can_extract = any(document.status != "已完成" for document in documents)
         self.extract_button.setEnabled(can_extract and not self._is_extracting)
 
     def refresh(self) -> None:
@@ -937,15 +1007,42 @@ class Workspace(QWidget):
                 if column in (1, 2, 3):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.file_table.setItem(row, column, item)
-            if document.status == "已完成" and document.table_count:
-                view_button = QPushButton("查看结果")
-                view_button.setObjectName("viewResults")
-                view_button.clicked.connect(
-                    lambda _checked=False, document_id=document.id: self.view_results(
-                        document_id
-                    )
+            actions = QWidget()
+            action_layout = QHBoxLayout(actions)
+            action_layout.setContentsMargins(8, 0, 8, 0)
+            action_layout.setSpacing(8)
+            remove_button = QPushButton("移除")
+            remove_button.setObjectName("danger")
+            remove_button.clicked.connect(
+                lambda _checked=False, document_id=document.id: self.remove_document(
+                    document_id
                 )
-                self.file_table.setCellWidget(row, 6, view_button)
+            )
+            remove_button.setMinimumHeight(34)
+            action_layout.addWidget(remove_button)
+            action_layout.addStretch()
+            if document.status == "已完成":
+                if document.table_count:
+                    primary_button = QPushButton("查看结果")
+                    primary_button.clicked.connect(
+                        lambda _checked=False, document_id=document.id: self.view_results(
+                            document_id
+                        )
+                    )
+                else:
+                    primary_button = self._create_extract_action(
+                        document, "重新提取"
+                    )
+            else:
+                extract_label = "重试" if document.status == "失败" else "提取"
+                primary_button = self._create_extract_action(document, extract_label)
+            primary_button.setObjectName("primary")
+            primary_button.setMinimumWidth(88)
+            primary_button.setMinimumHeight(34)
+            action_layout.addWidget(primary_button)
+            remove_button.setMinimumWidth(76)
+            self.file_table.setCellWidget(row, 6, actions)
+            self.file_table.setRowHeight(row, 44)
         self.stats_labels["documents"].setText(str(len(documents)))
         self.stats_labels["tables"].setText(
             str(sum(document.table_count for document in documents))
@@ -956,6 +1053,15 @@ class Workspace(QWidget):
         self.update_extract_button()
         self.export_button.setEnabled(any(document.status == "已完成" for document in documents))
         self.refresh_preview_documents(documents)
+
+    def _create_extract_action(self, document: Document, label: str) -> QPushButton:
+        button = QPushButton(label)
+        button.clicked.connect(
+            lambda _checked=False, document_id=document.id: self.extract_document(
+                document_id
+            )
+        )
+        return button
 
     def view_results(self, document_id: str) -> None:
         index = self.preview_document.findData(document_id)
@@ -1104,53 +1210,55 @@ class Workspace(QWidget):
         except (OSError, ValueError) as error:
             show_message(self, QMessageBox.Icon.Critical, "添加失败", str(error))
 
-    def remove_selected(self) -> None:
-        rows = {
-            index.row() for index in self.file_table.selectionModel().selectedIndexes()
-        }
-        if not rows:
+    def remove_document(self, document_id: str) -> None:
+        document = next(
+            (
+                item
+                for item in self.repository.list_documents(self.project)
+                if item.id == document_id
+            ),
+            None,
+        )
+        if document is None:
             return
         confirmed = confirm_action(
             self,
             "移除 PDF",
-            f"将从「{self.project.name}」中移除所选 {len(rows)} 个 PDF 及其提取结果。原始文件不会受影响。",
+            f"将从「{self.project.name}」中移除“{document.name}”及其提取结果。原始文件不会受影响。",
         )
         if not confirmed:
             return
-        document_ids = {
-            self.file_table.item(row, 0).data(Qt.ItemDataRole.UserRole) for row in rows
-        }
         try:
-            self.repository.remove_documents(self.project, document_ids)
+            self.repository.remove_documents(self.project, {document_id})
             self.refresh()
         except (OSError, ValueError) as error:
             show_message(self, QMessageBox.Icon.Critical, "移除失败", str(error))
 
     def extract_pdfs(self) -> None:
-        all_documents = self.repository.list_documents(self.project)
-        selected_ids = {
-            self.file_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
-            for row in {
-                index.row()
-                for index in self.file_table.selectionModel().selectedIndexes()
-            }
-            if self.file_table.item(row, 0)
-        }
-        if selected_ids:
-            documents = [
-                document for document in all_documents if document.id in selected_ids
-            ]
-        else:
-            documents = [
-                document for document in all_documents if document.status != "已完成"
-            ]
+        documents = [
+            document
+            for document in self.repository.list_documents(self.project)
+            if document.status != "已完成"
+        ]
         if not documents:
-            show_message(
-                self,
-                QMessageBox.Icon.Information,
-                "无需提取",
-                "请先添加 PDF，或所有文件都已完成提取。",
-            )
+            return
+        self._start_extraction(documents)
+
+    def extract_document(self, document_id: str) -> None:
+        document = next(
+            (
+                item
+                for item in self.repository.list_documents(self.project)
+                if item.id == document_id
+            ),
+            None,
+        )
+        if document is None:
+            return
+        self._start_extraction([document])
+
+    def _start_extraction(self, documents: list[Document]) -> None:
+        if self._is_extracting or not documents:
             return
         self._queued = len(documents)
         self._completed = 0
@@ -1282,16 +1390,86 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("YF专属工具")
         self.resize(1240, 800)
-        app_data = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))
-        self.repository = ProjectRepository(app_data / "projects")
+        self.preferences = QSettings()
+        self.data_root: Path | None = None
+        self.repository: ProjectRepository | None = None
+        configured_root = self.preferences.value("data_root", "")
+        if configured_root:
+            try:
+                self.data_root = ProjectRepository.validate_data_root(configured_root)
+                self.repository = ProjectRepository(self.data_root / "projects")
+            except (OSError, ValueError):
+                self.preferences.remove("data_root")
+                self.preferences.sync()
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
         self._settings_return_widget: QWidget | None = None
         self.hub = ProjectHub(self.repository, self.open_project, self.open_settings)
         self.stack.addWidget(self.hub)
-        self.settings_page = SettingsPage(self.repository, self.return_from_settings)
+        self.settings_page = SettingsPage(
+            self.data_root, self.choose_data_root, self.return_from_settings
+        )
         self.stack.addWidget(self.settings_page)
         self.workspace: Workspace | None = None
+        self.stack.setCurrentWidget(self.hub)
+
+    def choose_data_root(self) -> None:
+        start_directory = str(self.data_root or Path.home())
+        selected = QFileDialog.getExistingDirectory(
+            self, "选择存储位置", start_directory
+        )
+        if not selected:
+            return
+        try:
+            base_directory = ProjectRepository.validate_data_root(selected)
+            root = (
+                base_directory
+                if base_directory.name.casefold() == "pdfdatastudio"
+                else base_directory / "PDFDataStudio"
+            )
+            root.mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError) as error:
+            show_message(self, QMessageBox.Icon.Warning, "目录不可用", str(error))
+            return
+        self.set_data_root(root)
+
+    def set_data_root(self, path: str | Path) -> None:
+        if self.workspace and self.workspace._is_extracting:
+            show_message(
+                self,
+                QMessageBox.Icon.Warning,
+                "无法切换目录",
+                "请等待 PDF 提取完成后再切换根目录。",
+            )
+            return
+        try:
+            root = ProjectRepository.validate_data_root(path)
+            if self.data_root and root != self.data_root:
+                confirmed = confirm_action(
+                    self,
+                    "切换根目录",
+                    "切换后不会移动原目录中的项目数据。",
+                    confirm_text="切换",
+                )
+                if not confirmed:
+                    return
+            repository = ProjectRepository(root / "projects")
+        except (OSError, ValueError) as error:
+            show_message(self, QMessageBox.Icon.Warning, "目录不可用", str(error))
+            return
+
+        self.preferences.setValue("data_root", str(root))
+        self.preferences.sync()
+        self.data_root = root
+        self.repository = repository
+        self.hub.set_repository(repository)
+        self.settings_page.set_data_root(root)
+
+        if self.workspace:
+            self.stack.removeWidget(self.workspace)
+            self.workspace.deleteLater()
+            self.workspace = None
+        self._settings_return_widget = self.hub
         self.stack.setCurrentWidget(self.hub)
 
     def open_settings(self) -> None:
@@ -1309,6 +1487,9 @@ class MainWindow(QMainWindow):
             self.show_hub()
 
     def open_project(self, project: Project) -> None:
+        if self.repository is None:
+            self.open_settings()
+            return
         if self.workspace:
             self.stack.removeWidget(self.workspace)
             self.workspace.deleteLater()
@@ -1321,6 +1502,24 @@ class MainWindow(QMainWindow):
     def show_hub(self) -> None:
         self.hub.refresh()
         self.stack.setCurrentWidget(self.hub)
+
+    def closeEvent(self, event) -> None:
+        if self.workspace and self.workspace._is_extracting:
+            should_wait = confirm_action(
+                self,
+                "退出程序",
+                "PDF 提取仍在进行。等待提取完成后退出吗？",
+                confirm_text="等待并退出",
+            )
+            if not should_wait:
+                event.ignore()
+                return
+            self.workspace.progress_label.setText("等待提取完成后退出…")
+            self.repaint()
+            QApplication.processEvents()
+            QThreadPool.globalInstance().waitForDone()
+            QApplication.processEvents()
+        event.accept()
 
 
 def run_app() -> int:
