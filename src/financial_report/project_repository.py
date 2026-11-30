@@ -388,7 +388,23 @@ class ProjectRepository:
         if destination.exists():
             raise FileExistsError("该项目已在回收站中。")
         deleted_at = datetime.now().astimezone().isoformat(timespec="seconds")
-        folder.replace(destination)
+        try:
+            folder.replace(destination)
+        except PermissionError:
+            # Windows may reject a directory rename while a project file is open.
+            # Keep the files in place and use the SQLite trash flag instead.
+            with self._connection() as connection:
+                updated = connection.execute(
+                    """
+                    UPDATE projects
+                    SET path = ?, original_path = ?, deleted_at = ?
+                    WHERE id = ? AND deleted_at IS NULL
+                    """,
+                    (str(folder), str(folder), deleted_at, project.id),
+                )
+                if updated.rowcount == 0:
+                    raise ValueError("项目不存在。")
+            return Project(project.id, project.name, str(folder), project.created_at)
         try:
             with self._connection() as connection:
                 updated = connection.execute(
@@ -415,7 +431,9 @@ class ProjectRepository:
         if row is None:
             raise ValueError("回收站项目不存在。")
         folder = Path(row["path"]).resolve()
-        if folder.parent != self.trash_root.resolve() or not folder.is_dir():
+        if folder.parent not in {self.root.resolve(), self.trash_root.resolve()}:
+            raise ValueError("回收站项目路径无效。")
+        if not folder.is_dir():
             raise ValueError("回收站项目路径无效。")
         return folder, row["original_path"]
 
@@ -426,9 +444,11 @@ class ProjectRepository:
             destination.relative_to(self.root)
         except ValueError as error:
             raise ValueError("还原目录无效。") from error
-        if destination.exists():
+        same_location = folder == destination
+        if not same_location and destination.exists():
             raise FileExistsError("项目目录已存在，无法还原。")
-        folder.replace(destination)
+        if not same_location:
+            folder.replace(destination)
         try:
             with self._connection() as connection:
                 connection.execute(
@@ -440,7 +460,8 @@ class ProjectRepository:
                     (str(destination), project.id),
                 )
         except Exception:
-            destination.replace(folder)
+            if not same_location:
+                destination.replace(folder)
             raise
         return Project(project.id, project.name, str(destination), project.created_at)
 

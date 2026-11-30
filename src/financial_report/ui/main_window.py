@@ -75,6 +75,7 @@ QPushButton:pressed { background: #e8eff6; }
 QPushButton:disabled { background: #f1f4f7; color: #9aa8b7; border-color: #e2e8ef; }
 QPushButton#primary { background: #2878d0; color: #ffffff; border: 1px solid #2878d0; }
 QPushButton#primary:hover { background: #1f6cbe; border-color: #1f6cbe; }
+QPushButton#primary:disabled { background: #e6ebf1; color: #9aa8b7; border-color: #dce3eb; }
 QPushButton#quiet { background: transparent; border-color: transparent; color: #64768c; }
 QPushButton#quiet:hover { background: #eaf0f6; color: #243247; }
 QPushButton#danger { background: #ffffff; color: #b54747; border-color: #eed0d0; }
@@ -617,8 +618,10 @@ class ProjectHub(QWidget):
         if not confirmed:
             return
         try:
-            self.repository.move_to_trash(project)
+            trashed_project = self.repository.move_to_trash(project)
             self.refresh()
+            if Path(trashed_project.path).resolve() == Path(project.path).resolve():
+                show_toast(self, "已移入回收站，文件暂留原目录")
         except (OSError, ValueError) as error:
             show_message(self, QMessageBox.Icon.Critical, "移除失败", str(error))
 
@@ -746,11 +749,12 @@ class Workspace(QWidget):
         self.remove_button.clicked.connect(self.remove_selected)
         toolbar.addWidget(self.remove_button)
         files_layout.addLayout(toolbar)
-        self.file_table = QTableWidget(0, 7)
+        self.file_table = CopyableTableWidget()
+        self.file_table.setColumnCount(7)
         self.file_table.setHorizontalHeaderLabels(
             ["文件名", "页数", "表格数", "状态", "引擎", "错误信息", "操作"]
         )
-        self.file_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.file_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self.file_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.file_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.file_table.setAlternatingRowColors(True)
@@ -828,15 +832,17 @@ class Workspace(QWidget):
         return label
 
     def update_extract_button(self) -> None:
-        selected_rows = self.file_table.selectionModel().selectedRows()
+        selected_rows = {
+            index.row() for index in self.file_table.selectionModel().selectedIndexes()
+        }
         if not selected_rows:
             self.extract_button.setText("开始提取")
         documents = self.repository.list_documents(self.project)
         if selected_rows:
             selected_ids = {
-                self.file_table.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
-                for index in selected_rows
-                if self.file_table.item(index.row(), 0)
+                self.file_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+                for row in selected_rows
+                if self.file_table.item(row, 0)
             }
             selected = [
                 document for document in documents if document.id in selected_ids
@@ -1037,7 +1043,9 @@ class Workspace(QWidget):
             show_message(self, QMessageBox.Icon.Critical, "添加失败", str(error))
 
     def remove_selected(self) -> None:
-        rows = {index.row() for index in self.file_table.selectionModel().selectedRows()}
+        rows = {
+            index.row() for index in self.file_table.selectionModel().selectedIndexes()
+        }
         if not rows:
             return
         confirmed = confirm_action(
@@ -1059,9 +1067,12 @@ class Workspace(QWidget):
     def extract_pdfs(self) -> None:
         all_documents = self.repository.list_documents(self.project)
         selected_ids = {
-            self.file_table.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
-            for index in self.file_table.selectionModel().selectedRows()
-            if self.file_table.item(index.row(), 0)
+            self.file_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+            for row in {
+                index.row()
+                for index in self.file_table.selectionModel().selectedIndexes()
+            }
+            if self.file_table.item(row, 0)
         }
         if selected_ids:
             documents = [
@@ -1207,7 +1218,7 @@ class Workspace(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("PDF 表格提取")
+        self.setWindowTitle("YF专属工具")
         self.resize(1240, 800)
         app_data = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))
         self.repository = ProjectRepository(app_data / "projects")

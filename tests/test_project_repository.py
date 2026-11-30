@@ -79,6 +79,32 @@ def test_trash_restore_and_permanent_delete(tmp_path):
     assert repository.list_trash() == []
 
 
+def test_trash_falls_back_to_database_when_windows_denies_rename(
+    tmp_path, monkeypatch
+):
+    repository = ProjectRepository(tmp_path / "workspace")
+    project = repository.create_project("占用中的项目")
+    original_path = Path(project.path)
+    replace = Path.replace
+
+    def deny_project_rename(path, target):
+        if path == original_path:
+            raise PermissionError(5, "Access is denied", str(path))
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", deny_project_rename)
+
+    trashed = repository.move_to_trash(project)
+
+    assert Path(trashed.path) == original_path
+    assert repository.list_projects() == []
+    assert repository.list_trash()[0].id == project.id
+    assert original_path.is_dir()
+
+    repository.restore_from_trash(repository.list_trash()[0])
+    assert repository.list_projects()[0].id == project.id
+
+
 def test_empty_trash_removes_all_trashed_projects(tmp_path):
     repository = ProjectRepository(tmp_path / "workspace")
     first = repository.create_project("项目一")
