@@ -874,27 +874,6 @@ class Workspace(QWidget):
         engine_settings.addStretch()
         root.addLayout(engine_settings)
 
-        self.stats_row = QHBoxLayout()
-        self.stats_labels: dict[str, QLabel] = {}
-        for key, title in (
-            ("documents", "PDF 文件"),
-            ("tables", "已识别表格"),
-            ("errors", "需要检查"),
-        ):
-            card = QFrame()
-            card.setObjectName("surface")
-            card_layout = QHBoxLayout(card)
-            card_layout.setContentsMargins(14, 10, 14, 10)
-            val = QLabel("0")
-            val.setObjectName("metric")
-            self.stats_labels[key] = val
-            text_layout = QVBoxLayout()
-            text_layout.addWidget(QLabel(title))
-            text_layout.addWidget(val)
-            card_layout.addLayout(text_layout)
-            self.stats_row.addWidget(card)
-        root.addLayout(self.stats_row)
-
         self.tabs = QTabWidget()
         files_page = QWidget()
         files_layout = QVBoxLayout(files_page)
@@ -1043,13 +1022,6 @@ class Workspace(QWidget):
             remove_button.setMinimumWidth(76)
             self.file_table.setCellWidget(row, 6, actions)
             self.file_table.setRowHeight(row, 44)
-        self.stats_labels["documents"].setText(str(len(documents)))
-        self.stats_labels["tables"].setText(
-            str(sum(document.table_count for document in documents))
-        )
-        self.stats_labels["errors"].setText(
-            str(sum(document.status == "失败" for document in documents))
-        )
         self.update_extract_button()
         self.export_button.setEnabled(any(document.status == "已完成" for document in documents))
         self.refresh_preview_documents(documents)
