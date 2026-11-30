@@ -40,13 +40,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QStackedWidget,
+    QStyle,
     QTabBar,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
-    QInputDialog,
     QLineEdit,
 )
 
@@ -186,9 +186,40 @@ QMenu::item:selected { background: #eaf3fd; color: #1d5f9f; }
 
 
 def show_message(parent: QWidget, icon: QMessageBox.Icon, title: str, text: str) -> None:
-    box = QMessageBox(icon, title, text, QMessageBox.StandardButton.NoButton, parent)
-    box.addButton("确定", QMessageBox.ButtonRole.AcceptRole)
-    box.exec()
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.setMinimumWidth(360)
+    layout = QVBoxLayout(dialog)
+    message = QHBoxLayout()
+    style_icons = {
+        QMessageBox.Icon.Information: QStyle.StandardPixmap.SP_MessageBoxInformation,
+        QMessageBox.Icon.Warning: QStyle.StandardPixmap.SP_MessageBoxWarning,
+        QMessageBox.Icon.Critical: QStyle.StandardPixmap.SP_MessageBoxCritical,
+        QMessageBox.Icon.Question: QStyle.StandardPixmap.SP_MessageBoxQuestion,
+    }
+    icon_label = QLabel()
+    if icon in style_icons:
+        icon_label.setPixmap(
+            parent.style().standardIcon(style_icons[icon]).pixmap(28, 28)
+        )
+    message.addWidget(icon_label, alignment=Qt.AlignmentFlag.AlignTop)
+    text_label = QLabel(text)
+    text_label.setWordWrap(True)
+    text_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    text_label.setSizePolicy(
+        QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+    )
+    message.addWidget(text_label, 1)
+    layout.addLayout(message)
+
+    buttons = QHBoxLayout()
+    buttons.addStretch()
+    confirm_button = QPushButton("确定")
+    confirm_button.setObjectName("primary")
+    confirm_button.clicked.connect(dialog.accept)
+    buttons.addWidget(confirm_button)
+    layout.addLayout(buttons)
+    dialog.exec()
 
 
 def show_toast(parent: QWidget, text: str) -> None:
@@ -211,18 +242,60 @@ def confirm_action(
     text: str,
     confirm_text: str = "移除",
 ) -> bool:
-    box = QMessageBox(
-        QMessageBox.Icon.Question,
-        title,
-        text,
-        QMessageBox.StandardButton.NoButton,
-        parent,
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.setMinimumWidth(360)
+    layout = QVBoxLayout(dialog)
+    text_label = QLabel(text)
+    text_label.setWordWrap(True)
+    text_label.setSizePolicy(
+        QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
     )
-    confirm = box.addButton(confirm_text, QMessageBox.ButtonRole.DestructiveRole)
-    cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
-    box.setDefaultButton(cancel)
-    box.exec()
-    return box.clickedButton() == confirm
+    layout.addWidget(text_label)
+
+    buttons = QHBoxLayout()
+    cancel = QPushButton("取消")
+    cancel.setDefault(True)
+    cancel.clicked.connect(dialog.reject)
+    buttons.addWidget(cancel)
+    buttons.addStretch()
+    confirm = QPushButton(confirm_text)
+    confirm.setObjectName("primary")
+    confirm.clicked.connect(dialog.accept)
+    buttons.addWidget(confirm)
+    layout.addLayout(buttons)
+    return dialog.exec() == QDialog.DialogCode.Accepted
+
+
+class ProjectNameDialog(QDialog):
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("新建项目")
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("项目名称"))
+        self.name_input = QLineEdit()
+        self.name_input.setValidator(
+            QRegularExpressionValidator(
+                QRegularExpression(r"[\p{L}\p{N}_ -]*"), self.name_input
+            )
+        )
+        layout.addWidget(self.name_input)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        cancel_button = QPushButton("取消")
+        cancel_button.clicked.connect(self.reject)
+        buttons.addWidget(cancel_button)
+        self.create_button = QPushButton("创建")
+        self.create_button.setObjectName("primary")
+        self.create_button.setEnabled(False)
+        self.create_button.clicked.connect(self.accept)
+        buttons.addWidget(self.create_button)
+        layout.addLayout(buttons)
+        self.name_input.textChanged.connect(
+            lambda text: self.create_button.setEnabled(bool(text.strip()))
+        )
 
 
 class ArrowComboBox(QComboBox):
@@ -358,21 +431,22 @@ class TrashDialog(QDialog):
         layout.addWidget(self.items, 1)
 
         buttons = QHBoxLayout()
+        close_button = QPushButton("关闭")
+        close_button.clicked.connect(self.accept)
+        buttons.addWidget(close_button)
+        buttons.addStretch()
         self.restore_button = QPushButton("还原")
+        self.restore_button.setObjectName("primary")
         self.restore_button.clicked.connect(self.restore_selected)
-        buttons.addWidget(self.restore_button)
         self.delete_button = QPushButton("永久删除")
         self.delete_button.setObjectName("danger")
         self.delete_button.clicked.connect(self.delete_selected)
         buttons.addWidget(self.delete_button)
-        buttons.addStretch()
         self.empty_button = QPushButton("清空回收站")
         self.empty_button.setObjectName("danger")
         self.empty_button.clicked.connect(self.empty_trash)
         buttons.addWidget(self.empty_button)
-        close_button = QPushButton("关闭")
-        close_button.clicked.connect(self.accept)
-        buttons.addWidget(close_button)
+        buttons.addWidget(self.restore_button)
         layout.addLayout(buttons)
         self.refresh()
 
@@ -443,8 +517,8 @@ class TrashDialog(QDialog):
         confirmed = confirm_action(
             self,
             "清空回收站",
-            "确实清空回收站吗？其中的项目将被永久删除，无法还原。",
-            confirm_text="确实清空",
+            "确定清空回收站吗？其中的项目将被永久删除，无法还原。",
+            confirm_text="确定清空",
         )
         if not confirmed:
             return
@@ -631,22 +705,10 @@ class ProjectHub(QWidget):
         self.refresh()
 
     def create_project(self) -> None:
-        dialog = QInputDialog(self)
-        dialog.setWindowTitle("新建项目")
-        dialog.setLabelText("项目名称")
-        dialog.setInputMode(QInputDialog.InputMode.TextInput)
-        dialog.setOkButtonText("创建")
-        dialog.setCancelButtonText("取消")
-        name_input = dialog.findChild(QLineEdit)
-        if name_input:
-            name_input.setValidator(
-                QRegularExpressionValidator(
-                    QRegularExpression(r"[\p{L}\p{N}_ -]*"), name_input
-                )
-            )
+        dialog = ProjectNameDialog(self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        name = dialog.textValue()
+        name = dialog.name_input.text()
         try:
             project = self.repository.create_project(name)
             self.refresh()
@@ -687,16 +749,16 @@ class Workspace(QWidget):
         self.add_button = QPushButton("＋  添加 PDF")
         self.add_button.clicked.connect(self.add_pdfs)
         header.addWidget(self.add_button)
-        self.extract_button = QPushButton("开始提取")
-        self.extract_button.setObjectName("primary")
-        self.extract_button.clicked.connect(self.extract_pdfs)
-        header.addWidget(self.extract_button)
         self.export_button = QPushButton("导出 Excel")
         self.export_button.clicked.connect(self.export_excel)
         header.addWidget(self.export_button)
         settings_button = QPushButton("设置")
         settings_button.clicked.connect(self.open_settings)
         header.addWidget(settings_button)
+        self.extract_button = QPushButton("开始提取")
+        self.extract_button.setObjectName("primary")
+        self.extract_button.clicked.connect(self.extract_pdfs)
+        header.addWidget(self.extract_button)
         root.addLayout(header)
 
         engine_settings = QHBoxLayout()

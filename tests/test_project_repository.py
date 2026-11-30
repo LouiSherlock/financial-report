@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from financial_report.core.pdf_extractor import ExtractedTable
@@ -39,16 +41,15 @@ def test_duplicate_pdf_is_skipped_per_project(tmp_path):
     assert len(repository.list_documents(project)) == 1
 
 
-def test_project_names_must_be_unique_including_trash(tmp_path):
+def test_project_names_can_be_reused_including_trash(tmp_path):
     repository = ProjectRepository(tmp_path / "workspace")
-    project = repository.create_project("Quarterly Report")
+    first = repository.create_project("Quarterly Report")
+    second = repository.create_project("Quarterly Report")
+    assert first.id != second.id
 
-    with pytest.raises(ValueError, match="项目名称已存在"):
-        repository.create_project(" quarterly report ")
-
-    repository.move_to_trash(project)
-    with pytest.raises(ValueError, match="项目名称已存在"):
-        repository.create_project("Quarterly Report")
+    repository.move_to_trash(first)
+    third = repository.create_project("Quarterly Report")
+    assert third.id not in {first.id, second.id}
 
 
 @pytest.mark.parametrize("name", ["项目/报表", "Project:2026", "项目!"])

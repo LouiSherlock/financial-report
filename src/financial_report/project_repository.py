@@ -140,13 +140,6 @@ class ProjectRepository:
             for character in normalized_name
         ):
             raise ValueError("项目名称仅支持中文、字母、数字、空格、下划线和连字符。")
-        normalized_key = normalized_name.casefold()
-        with self._connection() as connection:
-            existing_names = connection.execute(
-                "SELECT name FROM projects"
-            ).fetchall()
-        if any(row["name"].casefold() == normalized_key for row in existing_names):
-            raise ValueError("项目名称已存在。")
 
         project_id = uuid.uuid4().hex
         safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", normalized_name).strip(" .")
@@ -160,14 +153,6 @@ class ProjectRepository:
         project = Project(project_id, normalized_name, str(folder), created_at)
         try:
             with self._connection() as connection:
-                existing_names = connection.execute(
-                    "SELECT name FROM projects"
-                ).fetchall()
-                if any(
-                    row["name"].casefold() == normalized_key
-                    for row in existing_names
-                ):
-                    raise ValueError("项目名称已存在。")
                 connection.execute(
                     """
                     INSERT INTO projects(id, name, path, created_at)
