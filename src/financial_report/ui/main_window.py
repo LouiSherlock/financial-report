@@ -5,13 +5,22 @@ from pathlib import Path
 from PySide6.QtCore import (
     QItemSelectionModel,
     QPoint,
+    QRegularExpression,
     QSize,
     Qt,
     QStandardPaths,
     QThreadPool,
     QTimer,
 )
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPolygon
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QKeySequence,
+    QPainter,
+    QPolygon,
+    QRegularExpressionValidator,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -38,6 +47,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QInputDialog,
+    QLineEdit,
 )
 
 from financial_report.core.excel_exporter import export_tables_to_excel
@@ -53,6 +63,7 @@ QLabel { background: transparent; }
 QFrame#surface, QWidget#surface { background: #ffffff; border: 1px solid #e0e7ef; border-radius: 12px; }
 QFrame#projectCard { background: #ffffff; border: 1px solid #e0e7ef; border-radius: 10px; }
 QLabel#projectName { color: #172334; font-size: 16px; font-weight: 650; }
+QLabel#toast { background: #243247; color: #ffffff; border-radius: 8px; padding: 9px 16px; }
 QLabel#eyebrow { color: #718198; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
 QLabel#title { color: #172334; font-size: 25px; font-weight: 700; }
 QLabel#subtitle { color: #718198; font-size: 13px; }
@@ -179,6 +190,20 @@ def show_message(parent: QWidget, icon: QMessageBox.Icon, title: str, text: str)
     box.exec()
 
 
+def show_toast(parent: QWidget, text: str) -> None:
+    toast = QLabel(text, parent)
+    toast.setObjectName("toast")
+    toast.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    toast.adjustSize()
+    toast.move(
+        (parent.width() - toast.width()) // 2,
+        parent.height() - toast.height() - 20,
+    )
+    toast.show()
+    toast.raise_()
+    QTimer.singleShot(1600, toast.deleteLater)
+
+
 def confirm_action(
     parent: QWidget,
     title: str,
@@ -276,6 +301,7 @@ class CopyableTableWidget(QTableWidget):
                 values.append(value.replace("\r\n", " ").replace("\n", " "))
             copied_rows.append("\t".join(values))
         QApplication.clipboard().setText("\n".join(copied_rows))
+        show_toast(self, "复制成功")
 
 
 class ProjectCard(QFrame):
@@ -526,6 +552,7 @@ class ProjectHub(QWidget):
         self.projects.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
+        self.projects.setSpacing(6)
         layout.addWidget(self.projects, 1)
         self.refresh()
 
@@ -547,7 +574,7 @@ class ProjectHub(QWidget):
         for project in projects:
             documents = self.repository.list_documents(project)
             item = QListWidgetItem()
-            item.setSizeHint(QSize(0, 84))
+            item.setSizeHint(QSize(0, 76))
             self.projects.addItem(item)
             self.projects.setItemWidget(
                 item,
@@ -568,7 +595,7 @@ class ProjectHub(QWidget):
             return
         for row in range(self.projects.count()):
             item = self.projects.item(row)
-            item.setSizeHint(QSize(width, 84))
+            item.setSizeHint(QSize(width, 76))
             card = self.projects.itemWidget(item)
             if card is not None:
                 card.setFixedWidth(width)
@@ -607,6 +634,13 @@ class ProjectHub(QWidget):
         dialog.setInputMode(QInputDialog.InputMode.TextInput)
         dialog.setOkButtonText("创建")
         dialog.setCancelButtonText("取消")
+        name_input = dialog.findChild(QLineEdit)
+        if name_input:
+            name_input.setValidator(
+                QRegularExpressionValidator(
+                    QRegularExpression(r"[\p{L}\p{N}_ -]*"), name_input
+                )
+            )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         name = dialog.textValue()

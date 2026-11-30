@@ -1,3 +1,5 @@
+import pytest
+
 from financial_report.core.pdf_extractor import ExtractedTable
 from financial_report.project_repository import ProjectRepository
 
@@ -35,6 +37,26 @@ def test_duplicate_pdf_is_skipped_per_project(tmp_path):
     assert duplicate_added == []
     assert duplicates == ["same.pdf"]
     assert len(repository.list_documents(project)) == 1
+
+
+def test_project_names_must_be_unique_including_trash(tmp_path):
+    repository = ProjectRepository(tmp_path / "workspace")
+    project = repository.create_project("Quarterly Report")
+
+    with pytest.raises(ValueError, match="项目名称已存在"):
+        repository.create_project(" quarterly report ")
+
+    repository.move_to_trash(project)
+    with pytest.raises(ValueError, match="项目名称已存在"):
+        repository.create_project("Quarterly Report")
+
+
+@pytest.mark.parametrize("name", ["项目/报表", "Project:2026", "项目!"])
+def test_project_names_reject_special_characters(tmp_path, name):
+    repository = ProjectRepository(tmp_path / "workspace")
+
+    with pytest.raises(ValueError, match="仅支持中文、字母、数字"):
+        repository.create_project(name)
 
 
 def test_trash_restore_and_permanent_delete(tmp_path):
