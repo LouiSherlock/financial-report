@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import shutil
 from pathlib import Path
 
 import pytest
@@ -125,7 +128,46 @@ def test_empty_trash_removes_all_trashed_projects(tmp_path):
     repository.move_to_trash(first)
     repository.move_to_trash(second)
 
-    repository.empty_trash()
+    deleted, failures = repository.empty_trash()
+
+    assert (deleted, failures) == (2, [])
+    assert repository.list_trash() == []
+    assert repository.list_projects() == []
+
+
+def test_empty_trash_keeps_going_when_a_project_stays_locked(tmp_path, monkeypatch):
+    repository = ProjectRepository(tmp_path / "workspace")
+    locked = repository.create_project("被占用")
+    deletable = repository.create_project("可删除")
+    repository.move_to_trash(locked)
+    repository.move_to_trash(deletable)
+    locked_folder = (tmp_path / "workspace" / ".trash" / locked.id).resolve()
+    deletable_folder = (tmp_path / "workspace" / ".trash" / deletable.id).resolve()
+    real_rmtree = shutil.rmtree
+
+    def deny_locked(path, *args, **kwargs):
+        if Path(path).resolve() == locked_folder:
+            raise PermissionError(32, "file is in use", str(path))
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", deny_locked)
+
+    deleted, failures = repository.empty_trash()
+
+    assert deleted == 1
+    assert [name for name, _ in failures] == ["被占用"]
+    assert [project.id for project in repository.list_trash()] == [locked.id]
+    assert locked_folder.is_dir()
+    assert not deletable_folder.exists()
+
+
+def test_permanently_delete_cleans_entry_when_folder_is_missing(tmp_path):
+    repository = ProjectRepository(tmp_path / "workspace")
+    project = repository.create_project("目录已丢失")
+    repository.move_to_trash(project)
+    shutil.rmtree(tmp_path / "workspace" / ".trash" / project.id)
+
+    repository.permanently_delete(repository.list_trash()[0])
 
     assert repository.list_trash() == []
     assert repository.list_projects() == []

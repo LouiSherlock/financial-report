@@ -423,7 +423,7 @@ class ProjectRepository:
             raise
         return Project(project.id, project.name, str(destination), project.created_at)
 
-    def _trash_folder(self, project: Project) -> tuple[Path, str]:
+    def _trash_entry(self, project: Project) -> tuple[Path, str]:
         with self._connection() as connection:
             row = connection.execute(
                 "SELECT path, original_path FROM projects WHERE id = ? AND deleted_at IS NOT NULL",
@@ -434,9 +434,13 @@ class ProjectRepository:
         folder = Path(row["path"]).resolve()
         if folder.parent not in {self.root.resolve(), self.trash_root.resolve()}:
             raise ValueError("回收站项目路径无效。")
+        return folder, row["original_path"]
+
+    def _trash_folder(self, project: Project) -> tuple[Path, str]:
+        folder, original_path = self._trash_entry(project)
         if not folder.is_dir():
             raise ValueError("回收站项目路径无效。")
-        return folder, row["original_path"]
+        return folder, original_path
 
     def restore_from_trash(self, project: Project) -> Project:
         folder, original_path = self._trash_folder(project)
@@ -467,11 +471,21 @@ class ProjectRepository:
         return Project(project.id, project.name, str(destination), project.created_at)
 
     def permanently_delete(self, project: Project) -> None:
-        folder, _ = self._trash_folder(project)
-        shutil.rmtree(folder)
+        folder, _ = self._trash_entry(project)
+        if folder.is_dir():
+            shutil.rmtree(folder)
         with self._connection() as connection:
             connection.execute("DELETE FROM projects WHERE id = ?", (project.id,))
 
-    def empty_trash(self) -> None:
+    def empty_trash(self) -> tuple[int, list[tuple[str, OSError | ValueError]]]:
+        """Delete every trashed project, keeping going when one stays locked."""
+        deleted = 0
+        failures: list[tuple[str, OSError | ValueError]] = []
         for project in self.list_trash():
-            self.permanently_delete(project)
+            try:
+                self.permanently_delete(project)
+            except (OSError, ValueError) as error:
+                failures.append((project.name, error))
+            else:
+                deleted += 1
+        return deleted, failures

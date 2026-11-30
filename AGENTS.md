@@ -11,11 +11,11 @@
 
 - 桌面界面和主要交互在 `src/financial_report/ui/main_window.py`；QSS 主题目前也定义在该文件的 `STYLE` 常量中。
 - PDF 引擎通过 `src/financial_report/core/engines/registry.py` 注册；预览和导出使用统一的 `ExtractedTable`。
-- PDF 提取运行于全局 `QThreadPool`；关闭窗口会等待任务结束，新增引擎须使用上下文管理器关闭 PDF 资源。
+- PDF 提取运行于全局 `QThreadPool`；关闭窗口会等待任务结束，新增引擎须使用上下文管理器关闭 PDF 资源。Camelot 经 `playa` 映射 PDF，提取结束需释放映射，否则 Windows 无法改名或删除项目文件。
 - UI 默认 Camelot Lattice；pdfplumber 固定使用 `lines`，两种有边框策略当前不可在界面修改。
 - SQLite 操作集中在 `ProjectRepository`；项目、PDF 元数据和提取表格按 `project_id` 隔离。PDF 原件和 Excel 导出仍是项目目录中的文件。
 - 用户选择的存储位置下创建或使用 `PDFDataStudio` 子目录，最终根目录由 `QSettings` 保存；创建项目前校验目录存在且可写，未配置时从新建项目入口跳转到设置。
-- 移入回收站优先重命名项目目录；Windows 拒绝访问时改用 SQLite 软删除，项目文件保留原位置，回收站永久删除时再处理。
+- 移入回收站优先重命名项目目录；Windows 拒绝访问时改用 SQLite 软删除，项目文件保留原位置，回收站永久删除时再处理。清空回收站逐项删除，失败的项目保留在回收站，目录已丢失的条目直接清除记录。
 - 项目名称只允许中文、字母、数字、空格、下划线和连字符；同名项目允许存在。
 - 当前不迁移旧 JSON 项目；不要擅自增加旧数据兼容或迁移逻辑。
 

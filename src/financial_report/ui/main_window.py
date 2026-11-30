@@ -239,7 +239,10 @@ def show_toast(parent: QWidget, text: str) -> None:
 
 def filesystem_error_text(error: OSError) -> str:
     if getattr(error, "winerror", None) in {32, 33}:
-        return "文件正被其他程序占用，请关闭相关 PDF 或 Excel 后重试。"
+        path = error.filename
+        if path:
+            return f"文件被其他程序占用：{path}"
+        return "文件被其他程序占用，请关闭相关 PDF 或 Excel 后重试。"
     return str(error)
 
 
@@ -538,18 +541,30 @@ class TrashDialog(QDialog):
         if not confirmed:
             return
         try:
-            self.repository.empty_trash()
+            deleted, failures = self.repository.empty_trash()
+        except (OSError, ValueError) as error:
             self.refresh()
             self.on_changed()
-        except OSError as error:
-            self.refresh()
-            self.on_changed()
-            show_message(
-                self,
-                QMessageBox.Icon.Critical,
-                "清空失败",
-                filesystem_error_text(error),
+            show_message(self, QMessageBox.Icon.Critical, "清空失败", str(error))
+            return
+        self.refresh()
+        self.on_changed()
+        if not failures:
+            return
+        if deleted:
+            lines = [f"已清空 {deleted} 个项目，未能删除 {len(failures)} 个："]
+        else:
+            lines = [f"未能删除 {len(failures)} 个项目："]
+        for name, error in failures:
+            detail = (
+                filesystem_error_text(error)
+                if isinstance(error, OSError)
+                else str(error)
             )
+            lines.append(f"· {name}：{detail}")
+        show_message(
+            self, QMessageBox.Icon.Warning, "部分项目未能删除", "\n".join(lines)
+        )
 
 
 class SettingsPage(QWidget):
